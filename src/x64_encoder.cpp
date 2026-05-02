@@ -433,13 +433,21 @@ public:
             if (inst.rd == 0) {
                 return result;
             }
+            bool use_64bit = (inst.mnemonic == "addi") && (is_64bit || (inst.rs1 == 2) || (inst.rd == 2));
+            bool use_32bit = (inst.mnemonic == "addiw");
             if (inst.rs1 == 0) {
-                emitMovRegImm(x64_inst.bytes, rd, inst.imm, is_64bit);
+                emitMovRegImm(x64_inst.bytes, rd, inst.imm, use_64bit);
             } else if (inst.rd == inst.rs1) {
-                emitAluOpRegImm(x64_inst.bytes, 0x81, rd, inst.imm, is_64bit, 0x0);
+                if (use_32bit) {
+                    emitAluOpRegImm(x64_inst.bytes, 0x83, rd, inst.imm, false, 0x0);
+                } else {
+                    emitAluOpRegImm(x64_inst.bytes, 0x81, rd, inst.imm, use_64bit, 0x0);
+                }
+            } else if (inst.rs1 == 2 && inst.imm != 0) {
+                emitLea(x64_inst.bytes, rd, rs1, inst.imm, use_64bit);
             } else {
-                emitMovRegReg(x64_inst.bytes, rd, rs1, is_64bit);
-                emitAluOpRegImm(x64_inst.bytes, 0x81, rd, inst.imm, is_64bit, 0x0);
+                emitMovRegReg(x64_inst.bytes, rd, rs1, use_64bit);
+                emitAluOpRegImm(x64_inst.bytes, 0x81, rd, inst.imm, use_64bit, 0x0);
             }
         } else if (inst.mnemonic == "sub" || inst.mnemonic == "subw") {
             if (inst.rd == 0) {
@@ -595,15 +603,80 @@ public:
             }
             emitLea(x64_inst.bytes, rd, X64Reg::RIP, inst.imm, is_64bit);
         } else if (inst.mnemonic == "ecall") {
-            emitMovRegImm(x64_inst.bytes, X64Reg::RAX, 60, true);
+            emitByte(x64_inst.bytes, 0x44);
+            emitByte(x64_inst.bytes, 0x89);
+            emitByte(x64_inst.bytes, 0xEA);
             
-            uint32_t a0 = mapReg(10);
-            X64Instruction arg_inst;
-            emitMovRegReg(arg_inst.bytes, X64Reg::RDI, a0, true);
-            x64_inst.bytes.insert(x64_inst.bytes.end(), arg_inst.bytes.begin(), arg_inst.bytes.end());
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x83);
+            emitByte(x64_inst.bytes, 0xEC);
+            emitByte(x64_inst.bytes, 0x10);
+            
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x89);
+            emitByte(x64_inst.bytes, 0x04);
+            emitByte(x64_inst.bytes, 0x24);
+            
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x89);
+            emitByte(x64_inst.bytes, 0x4C);
+            emitByte(x64_inst.bytes, 0x24);
+            emitByte(x64_inst.bytes, 0x08);
+            
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x83);
+            emitByte(x64_inst.bytes, 0xF9);
+            emitByte(x64_inst.bytes, 0x40);
+            
+            emitByte(x64_inst.bytes, 0x75);
+            emitByte(x64_inst.bytes, 0x07);
+            
+            emitByte(x64_inst.bytes, 0xB8);
+            emitByte(x64_inst.bytes, 0x01);
+            emitByte(x64_inst.bytes, 0x00);
+            emitByte(x64_inst.bytes, 0x00);
+            emitByte(x64_inst.bytes, 0x00);
+            emitByte(x64_inst.bytes, 0xEB);
+            emitByte(x64_inst.bytes, 0x10);
+            
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x83);
+            emitByte(x64_inst.bytes, 0xF9);
+            emitByte(x64_inst.bytes, 0x5D);
+            
+            emitByte(x64_inst.bytes, 0x75);
+            emitByte(x64_inst.bytes, 0x07);
+            
+            emitByte(x64_inst.bytes, 0xB8);
+            emitByte(x64_inst.bytes, 0x3C);
+            emitByte(x64_inst.bytes, 0x00);
+            emitByte(x64_inst.bytes, 0x00);
+            emitByte(x64_inst.bytes, 0x00);
+            emitByte(x64_inst.bytes, 0xEB);
+            emitByte(x64_inst.bytes, 0x03);
+            
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x8B);
+            emitByte(x64_inst.bytes, 0xC1);
             
             emitByte(x64_inst.bytes, 0x0F);
             emitByte(x64_inst.bytes, 0x05);
+            
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x8B);
+            emitByte(x64_inst.bytes, 0x04);
+            emitByte(x64_inst.bytes, 0x24);
+            
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x8B);
+            emitByte(x64_inst.bytes, 0x4C);
+            emitByte(x64_inst.bytes, 0x24);
+            emitByte(x64_inst.bytes, 0x08);
+            
+            emitByte(x64_inst.bytes, 0x48);
+            emitByte(x64_inst.bytes, 0x83);
+            emitByte(x64_inst.bytes, 0xC4);
+            emitByte(x64_inst.bytes, 0x10);
         } else if (inst.mnemonic == "ebreak") {
             emitByte(x64_inst.bytes, 0xCC);
         }
@@ -687,9 +760,9 @@ public:
         
         uint8_t cond = 0;
         if (inst.mnemonic == "beq") {
-            cond = 0x0;
+            cond = 0x4;
         } else if (inst.mnemonic == "bne") {
-            cond = 0x1;
+            cond = 0x5;
         } else if (inst.mnemonic == "blt") {
             cond = 0xC;
         } else if (inst.mnemonic == "bge") {
@@ -896,52 +969,56 @@ public:
             emitMovRegReg(x64_inst.bytes, rd, X64Reg::RAX, is_64bit);
         } else if (inst.mnemonic == "amoadd.w" || inst.mnemonic == "amoadd.d") {
             if (inst.rd == 0) {
-                return result;
+                emitMovRegReg(x64_inst.bytes, X64Reg::RAX, rs2, is_64bit);
+            } else {
+                emitMovRegReg(x64_inst.bytes, rd, rs2, is_64bit);
             }
             emitByte(x64_inst.bytes, X64Opcode::LOCK_PREFIX);
-            if (is_64bit || needsRexForReg(rs1) || needsRexForReg(rs2)) {
-                emitByte(x64_inst.bytes, buildRexPrefix(is_64bit, needsRexForReg(rs2), false, needsRexForReg(rs1)));
+            if (is_64bit || needsRexForReg(rs1) || needsRexForReg(rd)) {
+                emitByte(x64_inst.bytes, buildRexPrefix(is_64bit, needsRexForReg(rd), false, needsRexForReg(rs1)));
             }
             emitByte(x64_inst.bytes, 0x0F);
             emitByte(x64_inst.bytes, 0xC1);
-            emitByte(x64_inst.bytes, buildModRM(0x0, rs2 & 0x7, rs1 & 0x7));
-            emitMovRegReg(x64_inst.bytes, rd, X64Reg::RAX, is_64bit);
+            emitByte(x64_inst.bytes, buildModRM(0x0, (inst.rd == 0 ? X64Reg::RAX : rd) & 0x7, rs1 & 0x7));
         } else if (inst.mnemonic == "amoxor.w" || inst.mnemonic == "amoxor.d") {
             if (inst.rd == 0) {
-                return result;
+                emitMovRegReg(x64_inst.bytes, X64Reg::RAX, rs2, is_64bit);
+            } else {
+                emitMovRegReg(x64_inst.bytes, rd, rs2, is_64bit);
             }
             emitByte(x64_inst.bytes, X64Opcode::LOCK_PREFIX);
-            if (is_64bit || needsRexForReg(rs1) || needsRexForReg(rs2)) {
-                emitByte(x64_inst.bytes, buildRexPrefix(is_64bit, needsRexForReg(rs2), false, needsRexForReg(rs1)));
+            if (is_64bit || needsRexForReg(rs1) || needsRexForReg(rd)) {
+                emitByte(x64_inst.bytes, buildRexPrefix(is_64bit, needsRexForReg(rd), false, needsRexForReg(rs1)));
             }
             emitByte(x64_inst.bytes, 0x0F);
-            emitByte(x64_inst.bytes, 0xC7);
-            emitByte(x64_inst.bytes, buildModRM(0x0, rs2 & 0x7, rs1 & 0x7));
-            emitMovRegReg(x64_inst.bytes, rd, X64Reg::RAX, is_64bit);
+            emitByte(x64_inst.bytes, 0x31);
+            emitByte(x64_inst.bytes, buildModRM(0x0, (inst.rd == 0 ? X64Reg::RAX : rd) & 0x7, rs1 & 0x7));
         } else if (inst.mnemonic == "amoand.w" || inst.mnemonic == "amoand.d") {
             if (inst.rd == 0) {
-                return result;
+                emitMovRegReg(x64_inst.bytes, X64Reg::RAX, rs2, is_64bit);
+            } else {
+                emitMovRegReg(x64_inst.bytes, rd, rs2, is_64bit);
             }
             emitByte(x64_inst.bytes, X64Opcode::LOCK_PREFIX);
-            if (is_64bit || needsRexForReg(rs1) || needsRexForReg(rs2)) {
-                emitByte(x64_inst.bytes, buildRexPrefix(is_64bit, needsRexForReg(rs2), false, needsRexForReg(rs1)));
+            if (is_64bit || needsRexForReg(rs1) || needsRexForReg(rd)) {
+                emitByte(x64_inst.bytes, buildRexPrefix(is_64bit, needsRexForReg(rd), false, needsRexForReg(rs1)));
             }
             emitByte(x64_inst.bytes, 0x0F);
-            emitByte(x64_inst.bytes, 0xC3);
-            emitByte(x64_inst.bytes, buildModRM(0x0, rs2 & 0x7, rs1 & 0x7));
-            emitMovRegReg(x64_inst.bytes, rd, X64Reg::RAX, is_64bit);
+            emitByte(x64_inst.bytes, 0x21);
+            emitByte(x64_inst.bytes, buildModRM(0x0, (inst.rd == 0 ? X64Reg::RAX : rd) & 0x7, rs1 & 0x7));
         } else if (inst.mnemonic == "amoor.w" || inst.mnemonic == "amoor.d") {
             if (inst.rd == 0) {
-                return result;
+                emitMovRegReg(x64_inst.bytes, X64Reg::RAX, rs2, is_64bit);
+            } else {
+                emitMovRegReg(x64_inst.bytes, rd, rs2, is_64bit);
             }
             emitByte(x64_inst.bytes, X64Opcode::LOCK_PREFIX);
-            if (is_64bit || needsRexForReg(rs1) || needsRexForReg(rs2)) {
-                emitByte(x64_inst.bytes, buildRexPrefix(is_64bit, needsRexForReg(rs2), false, needsRexForReg(rs1)));
+            if (is_64bit || needsRexForReg(rs1) || needsRexForReg(rd)) {
+                emitByte(x64_inst.bytes, buildRexPrefix(is_64bit, needsRexForReg(rd), false, needsRexForReg(rs1)));
             }
             emitByte(x64_inst.bytes, 0x0F);
-            emitByte(x64_inst.bytes, 0xC9);
-            emitByte(x64_inst.bytes, buildModRM(0x0, rs2 & 0x7, rs1 & 0x7));
-            emitMovRegReg(x64_inst.bytes, rd, X64Reg::RAX, is_64bit);
+            emitByte(x64_inst.bytes, 0x09);
+            emitByte(x64_inst.bytes, buildModRM(0x0, (inst.rd == 0 ? X64Reg::RAX : rd) & 0x7, rs1 & 0x7));
         }
         
         result.push_back(x64_inst);
@@ -1258,6 +1335,15 @@ public:
             return result;
         }
         
+        if (mnemonic == "c_addi4spn") {
+            RiscvInstruction expanded = inst;
+            expanded.mnemonic = "addi";
+            expanded.extension = ExtensionType::RV64I;
+            expanded.type = InstructionType::I_TYPE;
+            expanded.rs1 = 2;
+            return encodeIntegerALU(expanded);
+        }
+        
         if (mnemonic == "c_addi" || mnemonic == "c_li") {
             RiscvInstruction expanded = inst;
             expanded.mnemonic = "addi";
@@ -1273,6 +1359,14 @@ public:
             expanded.type = InstructionType::I_TYPE;
             expanded.rd = 2;
             expanded.rs1 = 2;
+            return encodeIntegerALU(expanded);
+        }
+        
+        if (mnemonic == "c_addiw") {
+            RiscvInstruction expanded = inst;
+            expanded.mnemonic = "addiw";
+            expanded.extension = ExtensionType::RV64I;
+            expanded.type = InstructionType::I_TYPE;
             return encodeIntegerALU(expanded);
         }
         

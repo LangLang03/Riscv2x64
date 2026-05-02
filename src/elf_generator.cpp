@@ -302,15 +302,17 @@ void ElfGenerator::Impl::writeProgramHeaders(std::vector<uint8_t>& buffer) {
     }
     current_offset += (phnum + 1) * sizeof(Elf64_Phdr);  // +1 for GNU_STACK
     
-    std::map<std::string, size_t> section_file_offsets;
-    for (const auto& section : sections) {
+    std::vector<size_t> section_file_offsets(sections.size());
+    for (size_t i = 0; i < sections.size(); ++i) {
+        const auto& section = sections[i];
         if (section.type != SHT_NOBITS && (section.flags & SHF_ALLOC)) {
-            section_file_offsets[section.name] = current_offset;
+            section_file_offsets[i] = current_offset;
             current_offset = alignUp(current_offset + section.data.size(), 16);
         }
     }
     
-    for (const auto& section : sections) {
+    for (size_t i = 0; i < sections.size(); ++i) {
+        const auto& section = sections[i];
         if (section.flags & SHF_ALLOC) {
             Elf64_Phdr phdr = {};
             phdr.p_type = PT_LOAD;
@@ -328,7 +330,7 @@ void ElfGenerator::Impl::writeProgramHeaders(std::vector<uint8_t>& buffer) {
                 phdr.p_filesz = 0;
                 phdr.p_memsz = section.data.size();
             } else {
-                phdr.p_offset = section_file_offsets[section.name];
+                phdr.p_offset = section_file_offsets[i];
                 phdr.p_filesz = section.data.size();
                 phdr.p_memsz = section.data.size();
             }
@@ -370,30 +372,32 @@ void ElfGenerator::Impl::writeSectionHeaders(std::vector<uint8_t>& buffer,
             phnum++;
         }
     }
-    current_offset += phnum * sizeof(Elf64_Phdr);
+    current_offset += (phnum + 1) * sizeof(Elf64_Phdr);
     
-    std::map<std::string, size_t> section_offsets;
-    for (const auto& section : sections) {
+    std::vector<size_t> section_offsets(sections.size());
+    for (size_t i = 0; i < sections.size(); ++i) {
+        const auto& section = sections[i];
         if (section.type != SHT_NOBITS) {
-            section_offsets[section.name] = current_offset;
+            section_offsets[i] = current_offset;
             current_offset = alignUp(current_offset + section.data.size(), 16);
         }
     }
     
-    for (const auto& section : sections) {
+    for (size_t i = 0; i < sections.size(); ++i) {
+        const auto& section = sections[i];
         Elf64_Shdr shdr = {};
         
         uint32_t name_offset = 0;
-        for (size_t i = 1; i < shstrtab.size(); ++i) {
+        for (size_t j = 1; j < shstrtab.size(); ++j) {
             bool match = true;
-            for (size_t j = 0; j < section.name.size(); ++j) {
-                if (shstrtab[i + j] != section.name[j]) {
+            for (size_t k = 0; k < section.name.size(); ++k) {
+                if (shstrtab[j + k] != section.name[k]) {
                     match = false;
                     break;
                 }
             }
-            if (match && shstrtab[i + section.name.size()] == 0) {
-                name_offset = static_cast<uint32_t>(i);
+            if (match && shstrtab[j + section.name.size()] == 0) {
+                name_offset = static_cast<uint32_t>(j);
                 break;
             }
         }
@@ -408,7 +412,7 @@ void ElfGenerator::Impl::writeSectionHeaders(std::vector<uint8_t>& buffer,
             shdr.sh_offset = 0;
             shdr.sh_size = section.data.size();
         } else {
-            shdr.sh_offset = section_offsets[section.name];
+            shdr.sh_offset = section_offsets[i];
             shdr.sh_size = section.data.size();
         }
         
@@ -467,21 +471,23 @@ std::vector<uint8_t> ElfGenerator::getExecutableBuffer() {
     
     pImpl->writeElfHeader(buffer, ET_EXEC, phoff, shoff, phnum, shnum, shstrndx);
     
-    std::map<std::string, size_t> section_file_offsets;
-    std::map<std::string, uint64_t> section_virtual_addrs;
+    std::vector<size_t> section_file_offsets(pImpl->sections.size());
+    std::vector<uint64_t> section_virtual_addrs(pImpl->sections.size());
     
     size_t current_file_offset = PAGE_SIZE;
     
-    for (const auto& section : pImpl->sections) {
+    for (size_t i = 0; i < pImpl->sections.size(); ++i) {
+        const auto& section = pImpl->sections[i];
         if (section.flags & SHF_ALLOC && section.type != SHT_NOBITS) {
-            section_virtual_addrs[section.name] = section.addr;
-            section_file_offsets[section.name] = current_file_offset;
+            section_virtual_addrs[i] = section.addr;
+            section_file_offsets[i] = current_file_offset;
             
             current_file_offset = pImpl->alignUp(current_file_offset + section.data.size(), PAGE_SIZE);
         }
     }
     
-    for (const auto& section : pImpl->sections) {
+    for (size_t i = 0; i < pImpl->sections.size(); ++i) {
+        const auto& section = pImpl->sections[i];
         if (section.flags & SHF_ALLOC) {
             Elf64_Phdr phdr = {};
             phdr.p_type = PT_LOAD;
@@ -501,11 +507,11 @@ std::vector<uint8_t> ElfGenerator::getExecutableBuffer() {
                 phdr.p_vaddr = section.addr;
                 phdr.p_paddr = section.addr;
             } else {
-                phdr.p_offset = section_file_offsets[section.name];
+                phdr.p_offset = section_file_offsets[i];
                 phdr.p_filesz = section.data.size();
                 phdr.p_memsz = section.data.size();
-                phdr.p_vaddr = section_virtual_addrs[section.name];
-                phdr.p_paddr = section_virtual_addrs[section.name];
+                phdr.p_vaddr = section_virtual_addrs[i];
+                phdr.p_paddr = section_virtual_addrs[i];
             }
             
             phdr.p_align = PAGE_SIZE;
@@ -532,9 +538,10 @@ std::vector<uint8_t> ElfGenerator::getExecutableBuffer() {
         buffer.push_back(0);
     }
     
-    for (const auto& section : pImpl->sections) {
+    for (size_t i = 0; i < pImpl->sections.size(); ++i) {
+        const auto& section = pImpl->sections[i];
         if (section.flags & SHF_ALLOC && section.type != SHT_NOBITS) {
-            size_t target_offset = section_file_offsets[section.name];
+            size_t target_offset = section_file_offsets[i];
             while (buffer.size() < target_offset) {
                 buffer.push_back(0);
             }
@@ -551,20 +558,21 @@ std::vector<uint8_t> ElfGenerator::getExecutableBuffer() {
     uint8_t* null_ptr = reinterpret_cast<uint8_t*>(&null_shdr);
     buffer.insert(buffer.end(), null_ptr, null_ptr + sizeof(Elf64_Shdr));
     
-    for (const auto& section : pImpl->sections) {
+    for (size_t i = 0; i < pImpl->sections.size(); ++i) {
+        const auto& section = pImpl->sections[i];
         Elf64_Shdr shdr = {};
         
         uint32_t name_offset = 0;
-        for (size_t i = 1; i < shstrtab_data.size(); ++i) {
+        for (size_t j = 1; j < shstrtab_data.size(); ++j) {
             bool match = true;
-            for (size_t j = 0; j < section.name.size(); ++j) {
-                if (shstrtab_data[i + j] != section.name[j]) {
+            for (size_t k = 0; k < section.name.size(); ++k) {
+                if (shstrtab_data[j + k] != section.name[k]) {
                     match = false;
                     break;
                 }
             }
-            if (match && shstrtab_data[i + section.name.size()] == 0) {
-                name_offset = static_cast<uint32_t>(i);
+            if (match && shstrtab_data[j + section.name.size()] == 0) {
+                name_offset = static_cast<uint32_t>(j);
                 break;
             }
         }
@@ -578,9 +586,9 @@ std::vector<uint8_t> ElfGenerator::getExecutableBuffer() {
             shdr.sh_size = section.data.size();
             shdr.sh_addr = 0;
         } else if (section.flags & SHF_ALLOC) {
-            shdr.sh_offset = section_file_offsets[section.name];
+            shdr.sh_offset = section_file_offsets[i];
             shdr.sh_size = section.data.size();
-            shdr.sh_addr = section_virtual_addrs[section.name];
+            shdr.sh_addr = section_virtual_addrs[i];
         } else {
             shdr.sh_offset = 0;
             shdr.sh_size = section.data.size();

@@ -1151,7 +1151,8 @@ void RiscvDecoder::decodeRV64C(RiscvInstruction& inst, uint16_t instruction) {
     auto getImmCJ = [](uint16_t inst) -> int32_t {
         int32_t imm = 0;
         imm |= (((inst >> 2) & 0x1) << 5);
-        imm |= (((inst >> 3) & 0x3) << 1);
+        imm |= (((inst >> 3) & 0x1) << 1);
+        imm |= (((inst >> 4) & 0x1) << 0);
         imm |= (((inst >> 5) & 0x1) << 7);
         imm |= (((inst >> 6) & 0x1) << 6);
         imm |= (((inst >> 7) & 0x1) << 10);
@@ -1174,10 +1175,11 @@ void RiscvDecoder::decodeRV64C(RiscvInstruction& inst, uint16_t instruction) {
                         inst.mnemonic = "C_ADDI4SPN";
                         inst.rd = getCReg((instruction >> 7) & 0x7);
                         inst.rs1 = 2;
-                        inst.imm = ((instruction >> 5) & 0x1C) | 
-                                   (((instruction >> 11) & 0x1) << 3) |
-                                   (((instruction >> 7) & 0x3) << 6) |
-                                   (((instruction >> 6) & 0x1) << 2);
+                        uint32_t nzuimm_5_4 = (instruction >> 11) & 0x3;
+                        uint32_t nzuimm_9_6 = (instruction >> 7) & 0xF;
+                        uint32_t nzuimm_2 = (instruction >> 6) & 0x1;
+                        uint32_t nzuimm_3 = (instruction >> 5) & 0x1;
+                        inst.imm = (nzuimm_9_6 << 6) | (nzuimm_5_4 << 4) | (nzuimm_3 << 3) | (nzuimm_2 << 2);
                     }
                     break;
                 case 0x2:
@@ -1228,13 +1230,16 @@ void RiscvDecoder::decodeRV64C(RiscvInstruction& inst, uint16_t instruction) {
                     }
                     break;
                 case 0x1:
-                    inst.mnemonic = "C_JAL";
-                    inst.imm = getImmCJ(instruction);
-                    inst.rd = 1;
+                    inst.mnemonic = "C_ADDIW";
+                    inst.rd = (instruction >> 7) & 0x1F;
+                    inst.rs1 = inst.rd;
+                    inst.imm = getImmCI(instruction);
+                    inst.is_64bit = true;
                     break;
                 case 0x2:
                     inst.mnemonic = "C_LI";
                     inst.rd = (instruction >> 7) & 0x1F;
+                    inst.rs1 = 0;
                     inst.imm = getImmCI(instruction);
                     break;
                 case 0x3:

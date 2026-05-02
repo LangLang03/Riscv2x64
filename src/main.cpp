@@ -239,7 +239,10 @@ struct ConversionResult {
 ConversionResult convertInstructions(const std::vector<uint8_t>& riscv_code,
                         ConversionStats& stats,
                         RiscvDecoder& decoder,
-                        X64Encoder& encoder) {
+                        X64Encoder& encoder,
+                        const AddressMapper& mapper,
+                        uint64_t text_base_addr,
+                        const std::vector<Section>& sections) {
     ConversionResult result;
     stats.total_riscv_bytes = riscv_code.size();
     stats.total_instructions = 0;
@@ -289,11 +292,131 @@ ConversionResult convertInstructions(const std::vector<uint8_t>& riscv_code,
                      " (extension: " + std::to_string(static_cast<int>(decoded.extension)) + 
                      ", rd: " + std::to_string(decoded.rd) + ")");
 
-        std::vector<X64Instruction> x64_insts = encoder.encode(decoded);
+        std::vector<X64Instruction> x64_insts;
         
         std::string mnemonic_lower = decoded.mnemonic;
         for (char& c : mnemonic_lower) {
             c = std::tolower(c);
+        }
+        
+        if (mnemonic_lower == "auipc") {
+            uint64_t riscv_pc = text_base_addr + i;
+            uint64_t target_addr = riscv_pc + decoded.imm;
+            
+            size_t next_i = i + inst_size;
+            bool has_addi = false;
+            bool has_ld = false;
+            bool is_got_load = false;
+            int32_t addi_imm = 0;
+            uint64_t got_value = 0;
+            
+            if (next_i + 2 <= riscv_code.size()) {
+                uint16_t next_inst16 = static_cast<uint16_t>(riscv_code[next_i]) |
+                                      (static_cast<uint16_t>(riscv_code[next_i + 1]) << 8);
+                
+                if (!decoder.isCompressed(next_inst16) && next_i + 4 <= riscv_code.size()) {
+                    uint32_t next_inst32 = static_cast<uint32_t>(riscv_code[next_i]) |
+                                          (static_cast<uint32_t>(riscv_code[next_i + 1]) << 8) |
+                                          (static_cast<uint32_t>(riscv_code[next_i + 2]) << 16) |
+                                          (static_cast<uint32_t>(riscv_code[next_i + 3]) << 24);
+                    
+                    RiscvInstruction next_decoded = decoder.decode64(next_inst32);
+                    std::string next_mnemonic_lower = next_decoded.mnemonic;
+                    for (char& c : next_mnemonic_lower) {
+                        c = std::tolower(c);
+                    }
+                    
+                    if (next_mnemonic_lower == "addi" && next_decoded.rs1 == decoded.rd && next_decoded.rd == decoded.rd) {
+                        has_addi = true;
+                        addi_imm = next_decoded.imm;
+                        inst_size += 4;
+                    } else if ((next_mnemonic_lower == "ld" || next_mnemonic_lower == "lw") &&
+                               next_decoded.rs1 == decoded.rd) {
+                        has_ld = true;
+                        addi_imm = next_decoded.imm;
+                        inst_size += 4;
+                        
+                        uint64_t got_addr = target_addr + addi_imm;
+                        const Section* got_section = nullptr;
+                        for (const auto& s : sections) {
+                            if (s.name == ".got" || s.name == ".got.plt") {
+                                if (got_addr >= s.addr && got_addr < s.addr + s.size) {
+                                    got_section = &s;
+                                    break;
+                                }
+                            }
+                        }
+                        
+                        if (got_section && !got_section->data.empty()) {
+                            size_t offset = got_addr - got_section->addr;
+                            if (offset + 8 <= got_section->data.size()) {
+                                got_value = 0;
+                                for (int k = 0; k < 8; k++) {
+                                    got_value |= static_cast<uint64_t>(got_section->data[offset + k]) << (k * 8);
+                                }
+                                is_got_load = true;
+                            }
+                        }
+                    } else if ((next_mnemonic_lower == "addi" || next_mnemonic_lower == "addiw") &&
+                               next_decoded.rs1 == decoded.rd) {
+                        has_ld = true;
+                        addi_imm = next_decoded.imm;
+                        inst_size += 4;
+                    }
+                }
+            }
+            
+            if (has_addi || has_ld) {
+                target_addr += addi_imm;
+            }
+            
+            uint64_t x64_target_addr = 0;
+            if (is_got_load && got_value != 0) {
+                x64_target_addr = mapper.mapRiscVToX64(got_value);
+            } else {
+                x64_target_addr = mapper.mapRiscVToX64(target_addr);
+            }
+            
+            std::stringstream ss_pc, ss_target, ss_x64;
+            ss_pc << "0x" << std::hex << riscv_pc;
+            ss_target << "0x" << std::hex << target_addr;
+            ss_x64 << "0x" << std::hex << x64_target_addr;
+            
+            Logger::debug("AUIPC: RISC-V PC=" + ss_pc.str() + 
+                         ", target=" + ss_target.str() +
+                         ", X64 target=" + ss_x64.str() +
+                         (has_addi ? " (with ADDI)" : ""));
+            
+            X64Instruction x64_inst;
+            x64_inst.is_branch = false;
+            x64_inst.is_call = false;
+            
+            uint32_t rd = 0;
+            if (decoded.rd < 32) {
+                const std::array<uint32_t, 32> reg_map = {{
+                    X64Reg::RAX, X64Reg::RBX, X64Reg::RSP, X64Reg::RDX,
+                    X64Reg::RCX, X64Reg::R8,  X64Reg::R9,  X64Reg::R10,
+                    X64Reg::R11, X64Reg::R12, X64Reg::RDI, X64Reg::RSI,
+                    X64Reg::R13, X64Reg::R14, X64Reg::R15, X64Reg::RBP,
+                    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
+                }};
+                rd = reg_map[decoded.rd];
+            }
+            
+            if (decoded.rd != 0) {
+                bool needs_rex = (rd >= 8) || true;
+                if (needs_rex) {
+                    x64_inst.bytes.push_back(0x48 | (rd >= 8 ? 0x08 : 0) | (rd >= 8 ? 0x01 : 0));
+                }
+                x64_inst.bytes.push_back(0xB8 + (rd & 0x7));
+                for (int j = 0; j < 8; j++) {
+                    x64_inst.bytes.push_back((x64_target_addr >> (j * 8)) & 0xFF);
+                }
+            }
+            
+            x64_insts.push_back(x64_inst);
+        } else {
+            x64_insts = encoder.encode(decoded);
         }
         
         bool is_nop_like = (mnemonic_lower == "addi" && decoded.rd == 0) ||
@@ -321,7 +444,7 @@ ConversionResult convertInstructions(const std::vector<uint8_t>& riscv_code,
                 
                 if (x64_inst.branch_offset != 0) {
                     BranchFixup fixup;
-                    fixup.x64_source_offset = x64_offset + x64_inst.branch_source_offset;
+                    fixup.x64_source_offset = inst_x64_start + x64_inst.branch_source_offset;
                     fixup.riscv_target_offset = i + x64_inst.branch_offset;
                     fixup.is_call = x64_inst.is_call;
                     branch_fixups.push_back(fixup);
@@ -452,8 +575,8 @@ bool performConversion(const ProgramOptions& options, ConversionStats& stats) {
     mapping_config.page_size = 0x1000;
     mapping_config.preserve_relative_offsets = true;
     mapping_config.align_sections = true;
-    mapping_config.code_alignment = 16;
-    mapping_config.data_alignment = 16;
+    mapping_config.code_alignment = 0x1000;
+    mapping_config.data_alignment = 0x1000;
 
     Logger::info("Initializing address mapper");
     AddressMapper mapper;
@@ -503,7 +626,7 @@ bool performConversion(const ProgramOptions& options, ConversionStats& stats) {
         Logger::info("Converting .text section");
         Logger::debug("Text section size: " + std::to_string(text_section->size) + " bytes");
 
-        conv_result = convertInstructions(text_section->data, stats, decoder, encoder);
+        conv_result = convertInstructions(text_section->data, stats, decoder, encoder, mapper, text_section->addr, sections);
         if (stats.failed_instructions > 0) {
             Logger::warning("Some instructions failed to convert");
         }
@@ -573,10 +696,29 @@ bool performConversion(const ProgramOptions& options, ConversionStats& stats) {
 
     const Section* data_section = parser.getDataSection();
     if (data_section && !data_section->data.empty()) {
-        Logger::info("Processing .data section");
-        uint64_t x64_addr = mapper.mapDataAddress(data_section->addr);
-        generator.addDataSection(data_section->data.data(), 
-                                data_section->data.size(), x64_addr);
+        if (data_section->name == ".data") {
+            Logger::info("Processing .data section");
+            uint64_t x64_addr = mapper.mapDataAddress(data_section->addr);
+            std::stringstream ss_data;
+            ss_data << "0x" << std::hex << data_section->addr << " -> 0x" << x64_addr;
+            Logger::debug("Data section addr mapping: " + ss_data.str());
+            generator.addDataSection(data_section->data.data(), 
+                                    data_section->data.size(), x64_addr);
+        }
+    }
+
+    for (const auto& section : sections) {
+        if (section.name == ".got" || section.name == ".got.plt") {
+            if (!section.data.empty()) {
+                Logger::info("Processing " + section.name + " section");
+                uint64_t x64_addr = mapper.mapDataAddress(section.addr);
+                std::stringstream ss_got;
+                ss_got << "0x" << std::hex << section.addr << " -> 0x" << x64_addr;
+                Logger::debug(section.name + " section addr mapping: " + ss_got.str());
+                generator.addDataSection(section.data.data(),
+                                        section.data.size(), x64_addr);
+            }
+        }
     }
 
     const Section* bss_section = parser.getBssSection();
@@ -590,6 +732,9 @@ bool performConversion(const ProgramOptions& options, ConversionStats& stats) {
         if (section.name == ".rodata" && !section.data.empty()) {
             Logger::info("Processing .rodata section");
             uint64_t x64_addr = mapper.mapDataAddress(section.addr);
+            std::stringstream ss_rodata;
+            ss_rodata << "0x" << std::hex << section.addr << " -> 0x" << x64_addr;
+            Logger::debug("Rodata section addr mapping: " + ss_rodata.str());
             generator.addRodataSection(section.data.data(), 
                                       section.data.size(), x64_addr);
         }
